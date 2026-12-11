@@ -1,14 +1,19 @@
 # HealthTrack — Patient Symptom Tracker & Provider Insights
 
-HealthTrack is a lightweight, full-stack web application that enables patients to log and track their symptoms over time and share clear visualizations and chronological histories with healthcare providers.
+HealthTrack is a lightweight, full-stack web application that enables patients to log and track their symptoms over time and share clear chronological histories, summary metrics, and 30-day severity trends with healthcare providers.
 
-## Features
+---
 
-- **Symptom Data Model & Persistence (SQLite)**: Stores `patient_id`, `symptom_description`, `severity` (1–10), `timestamp`, and `created_at` with database-level `CHECK` constraints and per-patient unique timestamp enforcement (`UNIQUE(patient_id, timestamp)`).
-- **Validated Symptom Submission API**: `POST /api/symptoms` validates non-empty symptom descriptions, strict integer severity bounds (`1`–`10`), valid `patient_id` format, and optional ISO-8601 timestamps.
-- **Chronological Retrieval**: `GET /api/patients/<patient_id>/symptoms` (and `GET /api/symptoms?patient_id=...`) returns all logs for a patient sorted in ascending order by timestamp.
-- **30-Day Severity Trend Visualization & Provider Insights**: `GET /api/patients/<patient_id>/trends` computes daily average severity over the last 30 days alongside KPI summaries (total logs, 30-day average, 30-day peak, and trend direction), rendered in an interactive SVG line chart with hover tooltips.
-- **User-Friendly Clinical Interface**: Responsive frontend for entering symptoms (1–10 slider + quick buttons, optional custom backdated timestamp), viewing the symptom table with the latest entries at the bottom, handling network/server errors gracefully with retry controls, loading sample data, and exporting logs to CSV.
+## Requirements Coverage
+
+| Priority | Requirement | Implementation | Verified By |
+| --- | --- | --- | --- |
+| **Must** | Data model (`patient_id`, `symptom_description`, `severity` 1–10, `timestamp`) storing 5+ logs with unique timestamps | `symptom_logs` table in `app/db.py` (`CHECK`, `UNIQUE(patient_id, timestamp)`), `SymptomLog` in `app/models.py` | `tests/test_repository.py`, `test_rapid_auto_timestamps_remain_unique` |
+| **Must** | API endpoint to submit entries & validate non-empty description and severity `1–10` | `POST /api/symptoms` (`app/routes.py`) + `validate_symptom_payload` (`app/validators.py`) | `tests/test_validators.py`, `test_submit_validation_errors` |
+| **Must** | Retrieve all logs for a patient sorted ascending by timestamp | `GET /api/patients/<patient_id>/symptoms` & `GET /api/symptoms?patient_id=...` (`ORDER BY timestamp ASC, id ASC`) | `test_submit_and_retrieve_five_logs_sorted_ascending` |
+| **Should** | Front-end to input symptoms & display table with latest entries at the bottom | `app/static/index.html` + `renderTable` in `app/static/app.js` | Manual UI walkthrough & `GET /` smoke test |
+| **Should** | Front-end error handling for network issues & server errors | `apiRequest`, `handleSymptomSubmit`, & `showBanner` with Retry in `app/static/app.js` | Manual offline/validation UI verification |
+| **Could** | Line chart of average symptom severity over the last 30 days | `GET /api/patients/<patient_id>/trends` (`compute_thirty_day_trends`) + native SVG chart (`renderTrendChart`) | `test_thirty_day_trends_averages_and_excludes_older_logs` |
 
 ---
 
@@ -16,6 +21,7 @@ HealthTrack is a lightweight, full-stack web application that enables patients t
 
 ```text
 healthtrack/
+├── .gitignore
 ├── README.md
 ├── requirements.txt
 ├── run.py                  # Local development server entry point
@@ -23,17 +29,17 @@ healthtrack/
 │   ├── __init__.py         # Flask app factory & global JSON error handlers
 │   ├── config.py           # Configuration constants & validation limits
 │   ├── db.py               # SQLite connection lifecycle & schema initialization
-│   ├── models.py           # SymptomLog dataclass & serialization
-│   ├── validators.py       # Input validation & UTC ISO-8601 normalization
+│   ├── models.py           # SymptomLog dataclass & JSON serialization
+│   ├── validators.py       # Strict input validation & UTC ISO-8601 normalization
 │   ├── repository.py       # Parameterized SQLite queries & uniqueness handling
 │   ├── services.py         # Business logic, unique timestamps, 30-day trend math
 │   ├── routes.py           # REST API endpoints & static UI serving
 │   └── static/
 │       ├── index.html      # Semantic HTML5 UI
 │       ├── styles.css      # Responsive clinical stylesheet
-│       └── app.js          # Form logic, error handling, table & SVG line chart
+│       └── app.js          # Form logic, error handling, table, CSV export & SVG chart
 └── tests/
-    ├── conftest.py         # Isolated temporary DB & test client fixtures
+    ├── conftest.py         # Isolated temporary DB & Flask test client fixtures
     ├── test_validators.py  # Validation & timestamp normalization unit tests
     ├── test_repository.py  # SQLite persistence, sorting & constraint tests
     └── test_api.py         # End-to-end API & 30-day trend integration tests
@@ -46,24 +52,40 @@ healthtrack/
 ### Prerequisites
 - Python 3.10+ (tested on Python 3.13.7)
 
-### 1. Install Dependencies
+### 1. Clone the Repository
 ```bash
+git clone https://github.com/bommali-rajesh/patient-log.git
+cd patient-log
+```
+
+### 2. Create a Virtual Environment & Install Dependencies
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-### 2. Run the Application
+**macOS / Linux:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 3. Run the Application
 ```bash
 python run.py
 ```
-Then open your browser to:
-`http://127.0.0.1:5000`
+Open your browser to `http://127.0.0.1:5000`.
 
 *(Optional environment variables: `HEALTHTRACK_HOST`, `HEALTHTRACK_PORT`, `HEALTHTRACK_DEBUG`.)*
 
-### 3. Run the Automated Test Suite
+### 4. Run the Automated Test Suite
 ```bash
-pytest -v
+python -m pytest -v
 ```
+All **44 tests** run against isolated temporary SQLite databases (your local `data/healthtrack.db` is untouched).
 
 ---
 
@@ -76,11 +98,12 @@ pytest -v
 | `POST` | `/api/symptoms` | Submit a new symptom log (`patient_id`, `symptom_description`, `severity`, optional `timestamp`) |
 | `GET` | `/api/patients/<patient_id>/symptoms` | Retrieve all logs for `<patient_id>` sorted ascending by `timestamp` |
 | `GET` | `/api/symptoms?patient_id=<id>` | Query-parameter alias returning sorted logs for `<id>` |
-| `GET` | `/api/patients/<patient_id>/trends` | 30-day daily average severity series & summary insights |
+| `GET` | `/api/patients/<patient_id>/trends` | 30-day daily average severity series & provider summary insights |
 | `GET` | `/api/patients` | List patients with recorded logs |
-| `POST` | `/api/demo/seed` | Populate 10 sample entries over the last 30 days for `PAT-DEMO-01` |
+| `POST` | `/api/demo/seed` | Idempotently populate 10 sample entries over the last 30 days for `PAT-DEMO-01` |
 
-### Example `POST /api/symptoms` Request
+### Example `POST /api/symptoms` Request & Responses
+**Request (`201 Created`):**
 ```json
 {
   "patient_id": "PAT-001",
@@ -88,26 +111,42 @@ pytest -v
   "severity": 7
 }
 ```
-- **201 Created** on success (`{"message": "Symptom log recorded successfully.", "data": {...}}`).
-- **400 Bad Request** on invalid input (e.g., empty description, severity outside `1`–`10`, boolean/non-integer severity, malformed JSON).
-- **409 Conflict** if an explicit `timestamp` collides with an existing log for the same `patient_id`.
+**Success Response (`201 Created`):**
+```json
+{
+  "message": "Symptom log recorded successfully.",
+  "data": {
+    "id": 1,
+    "patient_id": "PAT-001",
+    "symptom_description": "Persistent headache behind left eye",
+    "severity": 7,
+    "timestamp": "2026-12-06T09:00:00.000000Z",
+    "created_at": "2026-12-06T09:00:00.000000Z"
+  }
+}
+```
+**Error Responses:**
+- **`400 Bad Request`**: `{"error": "symptom_description cannot be empty.", "field": "symptom_description"}` (also triggered for severity outside `1`–`10`, boolean/non-integer severity, invalid `patient_id`, or malformed JSON).
+- **`409 Conflict`**: `{"error": "A symptom log for patient '...' already exists at '...'.", "field": "timestamp"}` when an explicit `timestamp` duplicates an existing entry for the same patient.
 
 ---
 
-## Key Technical Decisions
+## Key Technical Decisions & Trade-Offs
 
-1. **Fixed-Width UTC ISO-8601 Timestamps (`%Y-%m-%dT%H:%M:%S.%fZ`)**:
-   In SQLite `TEXT` comparisons, variable-width timestamps like `2026-12-06T09:00:00Z` vs. `2026-12-06T09:00:00.500Z` sort incorrectly because ASCII `'Z'` (`90`) > `'.'` (`46`). Normalizing every timestamp to fixed-width UTC with 6 microsecond digits guarantees that SQLite `ORDER BY timestamp ASC` is strictly identical to chronological order.
-2. **Per-Patient Unique Timestamp Enforcement**:
-   The `symptom_logs` table enforces `UNIQUE(patient_id, timestamp)` and indexes `(patient_id, timestamp ASC)`. When a caller omits `timestamp`, the service layer checks for collisions and advances by 1 microsecond if two requests land in the same system clock tick (common on Windows), guaranteeing unique timestamps even under rapid submissions. Explicit duplicate timestamps return `409 Conflict`.
-3. **Defense-in-Depth Validation & Security**:
-   - Python validators reject whitespace-only descriptions, over-length fields, booleans passed as integers (`isinstance(True, int)` is `True` in Python), and non-integer severities before reaching the DB.
-   - SQLite `CHECK (severity >= 1 AND severity <= 10)` provides storage-layer enforcement.
-   - All SQL queries use parameterized placeholders (`?`), and the frontend renders all dynamic content via `textContent` (avoiding `innerHTML` injection).
-4. **Zero-CDN Interactive SVG Chart**:
-   The 30-day average severity line chart is rendered natively with SVG and vanilla JavaScript so it works reliably offline, has zero third-party script dependencies, and provides accessible hover/focus tooltips.
-5. **Layered Architecture**:
-   Separating `validators.py`, `repository.py`, `services.py`, and `routes.py` keeps business rules and SQLite persistence independently testable without HTTP overhead.
+1. **Layered Architecture (`routes` → `validators` → `services` → `repository` / `db`)**:
+   Separating HTTP transport, input normalization, business rules, and SQLite persistence keeps each module small and independently testable without spinning up a server.
+2. **Fixed-Width UTC ISO-8601 Timestamps (`%Y-%m-%dT%H:%M:%S.%fZ`)**:
+   In SQLite `TEXT` comparisons, variable-width timestamps like `2026-12-06T09:00:00Z` vs. `2026-12-06T09:00:00.500Z` sort incorrectly because ASCII `'Z'` (`90`) > `'.'` (`46`). Normalizing every timestamp to fixed-width UTC with 6 microsecond digits guarantees SQLite `ORDER BY timestamp ASC` matches exact chronological order.
+3. **Per-Patient Unique Timestamp Enforcement**:
+   The `symptom_logs` table enforces `UNIQUE(patient_id, timestamp)` and indexes `(patient_id, timestamp ASC)`. When `timestamp` is omitted, `_generate_unique_timestamp` checks for collisions and advances by 1 microsecond if back-to-back calls share the same clock tick, preventing collisions under rapid submissions. Explicit duplicate timestamps return `409 Conflict`.
+4. **Technology Trade-Offs**:
+   - **Flask + Vanilla JS vs. React/SPA**: Fewer frontend component abstractions in exchange for zero build pipeline, zero `node_modules` overhead, and single-command startup (`python run.py`).
+   - **SQLite + Parameterized SQL vs. PostgreSQL + ORM**: Single-writer concurrency in exchange for zero external server setup, transparent queries, and real SQL `CHECK` / `UNIQUE` constraints isolated behind `app/repository.py`.
+   - **Native SVG Chart vs. CDN Chart Library**: Slightly more coordinate math in `app/static/app.js` in exchange for zero external script dependencies and full offline reliability.
+5. **Security, Validation & Scope**:
+   - **Defense in Depth**: `validate_severity` explicitly rejects Python `bool` values (`isinstance(True, int)` is `True`), floats, and out-of-range integers before hitting SQLite's `CHECK (severity >= 1 AND severity <= 10)` constraint.
+   - **Injection & XSS Safety**: All SQL queries use `?` parameter binding, and the frontend renders user-supplied text strictly via `textContent` (never `innerHTML`).
+   - **Auth Scope**: Authentication/authorization is out of scope for this MVP; `patient_id` acts as a validated lookup identifier (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`). Production deployment would layer patient/provider authentication and route-level access control.
 
 ---
 
@@ -115,8 +154,9 @@ pytest -v
 
 In accordance with the AI disclosure policy:
 - **AI Tool Used**: Antigravity AI coding assistant (Gemini).
-- **Parts Touched**: Assisted in scaffolding the Flask backend architecture (`app/`), frontend HTML/CSS/JS (`app/static/`), unit/integration test suite (`tests/`), and this `README.md`.
-- **Verified & Changed**:
-  - Verified all automated tests pass locally via `pytest -v` against isolated temporary SQLite databases.
-  - Verified live HTTP endpoints, static UI rendering, and error handling responses by running the local server and probing endpoints end-to-end.
-  - Explicitly addressed edge cases including fixed-width UTC timestamp formatting for SQLite lexicographical sorting, Python `bool` rejection in integer severity checks, and monotonic microsecond collision avoidance for rapid submissions.
+- **Parts Touched**: Assisted in scaffolding the Flask backend (`app/`), frontend HTML/CSS/JS (`app/static/`), `pytest` suite (`tests/`), and documentation (`README.md`).
+- **What I Verified & Changed**:
+  - Ran the full 44-test suite (`python -m pytest -v`) locally and verified all tests pass against isolated temporary SQLite databases.
+  - Started the local server (`python run.py`) and manually verified symptom submission, ascending table ordering (latest at the bottom), validation/network error banners with Retry recovery, CSV export, and the 30-day SVG trend chart in the browser.
+  - Verified edge-case protections including fixed-width UTC timestamp normalization for SQLite sorting, explicit boolean rejection in `validate_severity`, and monotonic microsecond collision avoidance for rapid requests.
+  - Created the public GitHub repository (`https://github.com/bommali-rajesh/patient-log`) and updated this `README.md` with setup instructions, requirements mapping, and architectural trade-offs.
